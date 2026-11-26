@@ -20,6 +20,10 @@
     <!-- Maximum recording length in milliseconds. 0 means unlimited. -->
     <integer name="max_video_recording_length">0</integer>
     <!-- Zero shutter lag mode -->
+    <!-- lte26007: 联芯 HAL get_parameters 声明 zsl-supported=true/zsl-num=1,
+         启用 ZSL 后拍照不再 stop/start 预览(needRestartPreview=false),
+         规避连续拍照时预览重建导致的 Mali/SF 合成管线死锁(连拍 4-6 张后
+         eglSwapBuffers -> Surface::queueBuffer 永久卡死) -->
     <bool name="enableZSL">false</bool>
     <!-- Stay in continuous focus even if touch-to-focus is used
          This option doesn't make sense if wantsFocusModes is on -->

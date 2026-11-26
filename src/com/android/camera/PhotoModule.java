@@ -1116,24 +1116,51 @@ public class PhotoModule
                        " mReceivedSnapNum= " + mReceivedSnapNum + " mBurstSnapNum=" + mBurstSnapNum);
 
             if (needRestartPreview) {
-                setupPreview();
-                if (CameraUtil.FOCUS_MODE_CONTINUOUS_PICTURE.equals(
-                    mFocusManager.getFocusMode())) {
-                    mCameraDevice.cancelAutoFocus();
-                }
+                // lte26007: 预览重启必须串行化到主线程执行.
+                // 本回调运行在 Camera 事件线程, 若在此直接 stop/start 预览, 会与
+                // 主线程 burst 续拍(startPreview 尾部 post 的 mDoSnapRunnable ->
+                // capture -> takePicture)并发操作同一个 Camera/SurfaceTexture,
+                // 造成 EGL display 锁死(eglSwapBuffers 主线程永久卡在
+                // HibernationMachine::incWakeCount) -> 连拍卡死.
+                // startPreview() 尾部已有 burst 续拍逻辑, 主线程执行完预览重启
+                // (ON_PREVIEW_STARTED -> IDLE)后自然续拍下一张.
+                // 延迟 1.5s: 联芯 HAL 拍照内部 stopPreview->startSnapshot->
+                // startPreview 每次重建 16 个 preview buffer, 连续重建 4-6 次后
+                // Mali GPU eglSwapBuffers 内部 sem_post 永久自旋(GPU fence 不
+                // 闭合). 实测拍照后完全不重启预览则不死锁(7张+), 这里给 GPU
+                // 合成管线留 1.5s 冷却时间再重建预览流.
+                mHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (mPaused || mCameraDevice == null) return;
+                        setupPreview();
+                        if (CameraUtil.FOCUS_MODE_CONTINUOUS_PICTURE.equals(
+                                mFocusManager.getFocusMode())) {
+                            mCameraDevice.cancelAutoFocus();
+                        }
+                    }
+                }, 1500);
             }else if ((mReceivedSnapNum == mBurstSnapNum)
                         && (mCameraState != LONGSHOT)) {
-                mFocusManager.restartTouchFocusTimer();
-                if ((CameraUtil.FOCUS_MODE_CONTINUOUS_PICTURE.equals(
-                        mFocusManager.getFocusMode())) && (CameraUtil.cancelAutoFocusOnPreviewStopped()
-                        || mCameraState != PREVIEW_STOPPED)) {
-                    mCameraDevice.cancelAutoFocus();
-                }
-                mUI.resumeFaceDetection();
-                mCameraDevice.startPreview();
-                if (!mIsImageCaptureIntent) {
-                    setCameraState(IDLE);
-                }
+                // lte26007: ZSL 分支同样串行化到主线程, 避免与主线程 Camera API
+                // 并发 (联芯 HAL ZSL 拍照不打断预览流, 此路径只补一次 startPreview)
+                mHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (mPaused || mCameraDevice == null) return;
+                        mFocusManager.restartTouchFocusTimer();
+                        if ((CameraUtil.FOCUS_MODE_CONTINUOUS_PICTURE.equals(
+                                mFocusManager.getFocusMode())) && (CameraUtil.cancelAutoFocusOnPreviewStopped()
+                                || mCameraState != PREVIEW_STOPPED)) {
+                            mCameraDevice.cancelAutoFocus();
+                        }
+                        mUI.resumeFaceDetection();
+                        mCameraDevice.startPreview();
+                        if (!mIsImageCaptureIntent) {
+                            setCameraState(IDLE);
+                        }
+                    }
+                });
             }
 
             final ExifInterface exif = Exif.getExif(jpegData);
@@ -2306,7 +2333,13 @@ public class PhotoModule
         }
 
         } else if (mBurstShotsDone > 0) {
-            mHandler.post(mDoSnapRunnable);
+            // lte26007: burst 续拍延迟 500ms 再拍下一张.
+            // 联芯 HAL 每次拍照内部 stopPreview/startSnapshot/startPreview
+            // (重建 16 个 gralloc buffer), 连续无间隔重建会让 Mali r4p1 的
+            // eglSwapBuffers 内部 sem_post 永久死锁(GPU 合成 fence 未闭合).
+            // 间隔 2s 的单拍 20 张从不死锁, 连续 1.5s/张 的连拍 5 张必死,
+            // 说明给预览/合成管线留空闲时间即可规避.
+            mHandler.postDelayed(mDoSnapRunnable, 500);
         }
     }
 

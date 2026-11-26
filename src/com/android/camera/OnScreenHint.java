@@ -157,7 +157,11 @@ public class OnScreenHint {
             if (mView.getParent() != null) {
                 mWM.removeView(mView);
             }
-            mWM.addView(mView, mParams);
+            try {
+                mWM.addView(mView, mParams);
+            } catch (WindowManager.BadTokenException e) {
+                // lte26007: activity token 未就绪时 hint 弹窗会崩, 忽略
+            }
         }
     }
 

@@ -211,7 +211,22 @@ class AndroidCameraManagerImpl implements CameraManager {
 
                             // Get a instance of Camera.Parameters for later use.
                             if (mParamsToSet == null) {
-                                mParamsToSet = mCamera.getParameters();
+                                /* lte26007: Leadcore HAL 返回空参数在 open 后立即
+                                 * getParameters 时出现, 重试给 HAL 初始化时间 */
+                                for (int retry = 0; retry < 5; retry++) {
+                                    try {
+                                        mParamsToSet = mCamera.getParameters();
+                                        break;
+                                    } catch (RuntimeException e) {
+                                        Log.w(TAG, "getParameters not ready, retry "
+                                                + retry);
+                                    }
+                                    try {
+                                        Thread.sleep(300);
+                                    } catch (InterruptedException ie) {
+                                        break;
+                                    }
+                                }
                             }
                         } else {
                             if (msg.obj != null) {
