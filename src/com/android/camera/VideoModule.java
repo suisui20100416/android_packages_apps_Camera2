@@ -388,7 +388,9 @@ public class VideoModule extends CameraModule
             return;
         }
         if (mMediaRecorderRecording) {
-            if (!mSnapshotInProgress) {
+            if (isCameraFrontFacing() && mMeteringAreaSupported && !mFocusAreaSupported) {
+                mFocusManager.onSingleTapUp(x, y);
+            } else if (!mSnapshotInProgress) {
                 takeASnapshot();
             }
             return;
@@ -1730,6 +1732,9 @@ public class VideoModule extends CameraModule
                     mCameraSettings.setFocusAreas(mFocusManager.getFocusAreas());
                 }
             }
+        }
+        if (mMeteringAreaSupported) {
+            mCameraSettings.setMeteringAreas(mFocusManager.getMeteringAreas());
         }
         updateAutoFocusMoveCallback();
     }
